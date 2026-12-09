@@ -41,7 +41,7 @@ jobs:
 
       - name: Publish the jars
         run: |
-          gh release create "$TAG" jars/*.jar --target "$SHA" --prerelease \
+          gh release create "$TAG" jars/*.jar --target "$SHA" --latest \
             --title "Sandboxed build ${TAG#sandboxed-}" \
             --notes "Poly+ with OneClient's sandbox support, built from $SHA."
 
