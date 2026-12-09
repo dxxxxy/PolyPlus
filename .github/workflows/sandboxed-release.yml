@@ -1,0 +1,86 @@
+# PolyPlusSandboxed: publishes the jars "Build with Gradle" made on main, for
+# OneLauncherSandboxed's bundles to download. Each build gets its own release,
+# and the rolling `sandboxed-latest` release holds builds.json, which lists
+# them with their hashes.
+
+name: Sandboxed release
+
+on:
+  workflow_run:
+    workflows: ["Build with Gradle"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: sandboxed-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: sandboxed-${{ github.event.workflow_run.run_number }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      KEEP: 5
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "*.jar"
+          path: jars
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Publish the jars
+        run: |
+          gh release create "$TAG" jars/*.jar --target "$SHA" --prerelease \
+            --title "Sandboxed build ${TAG#sandboxed-}" \
+            --notes "Poly+ with OneClient's sandbox support, built from $SHA."
+
+      - name: Write builds.json
+        run: |
+          python3 - <<'EOF'
+          import hashlib, json, os, pathlib, re
+          repo, tag = os.environ["GH_REPO"], os.environ["TAG"]
+          builds = []
+          for jar in sorted(pathlib.Path("jars").glob("*.jar")):
+              m = re.fullmatch(r"polyplus-(.+)\+(.+)\.jar", jar.name)
+              if not m:
+                  raise SystemExit(f"unexpected jar name: {jar.name}")
+              data = jar.read_bytes()
+              mc = m.group(2)
+              builds.append({
+                  "mc": mc,
+                  "loader": "ornithe" if mc == "1.8.9" else "fabric",
+                  "version": m.group(1),
+                  "file": jar.name,
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{jar.name}",
+                  "sha1": hashlib.sha1(data).hexdigest(),
+                  "sha512": hashlib.sha512(data).hexdigest(),
+                  "size": len(data),
+              })
+          json.dump({"commit": os.environ["SHA"], "builds": builds},
+                    open("builds.json", "w"), indent=2)
+          EOF
+          cat builds.json
+
+      - name: Point sandboxed-latest at it
+        run: |
+          gh release view sandboxed-latest >/dev/null 2>&1 || \
+            gh release create sandboxed-latest --prerelease --title "Latest sandboxed build" \
+              --notes "builds.json lists the newest sandboxed build. OneLauncherSandboxed reads it."
+          gh release upload sandboxed-latest builds.json --clobber
+
+      - name: Drop old builds
+        run: |
+          gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | grep -E '^sandboxed-[0-9]+$' | sort -t- -k2 -rn | tail -n +$((KEEP + 1)) \
+            | xargs -r -n1 gh release delete --cleanup-tag --yes
