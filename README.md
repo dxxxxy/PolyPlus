@@ -1,3 +1,8 @@
+> [!NOTE]
+> **PolyPlusSandboxed is an unofficial fork of [Polyfrost/PolyPlus](https://github.com/Polyfrost/PolyPlus)** for [OneLauncherSandboxed](https://github.com/dxxxxy/OneLauncherSandboxed), which runs games in a sandbox. Polyfrost doesn't make or support it. It follows upstream's `main` and changes one thing: when the game is sandboxed, Poly+ switches accounts, reveals resource pack files and moves them to the trash through the launcher, since the game can't read the launcher's account file or start a file manager itself. Outside the sandbox it behaves like upstream.
+>
+> Builds are published as [releases](https://github.com/dxxxxy/PolyPlusSandboxed/releases), and OneLauncherSandboxed installs them through its bundles.
+
 # PolyPlus
 
 [![Modrinth downloads](https://img.shields.io/modrinth/dt/Iw9mZi4a?style=flat&logo=modrinth&label=Modrinth&color=1bd96a)](https://modrinth.com/mod/polyplus)
