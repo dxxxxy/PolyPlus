@@ -29,6 +29,32 @@ All in `src/main`, package `org.polyfrost.polyplus.client`:
 
 Every one of these needs to fall back to upstream's behaviour when the API is missing.
 
+## How the protection works
+
+The launcher protects the player from malicious mods in two ways, and Poly+ has to work with both. See "How the protection works" in [OneLauncherSandboxed's CLAUDE.md](https://github.com/dxxxxy/OneLauncherSandboxed/blob/main/CLAUDE.md) for the launcher's side.
+
+`OneClient.brokered` and `OneClient.sandboxed` are separate: a game can have either without the other. Check the one that matters.
+
+### Tokens: `OneClient.brokered`
+
+The game only ever holds a random fake token. The launcher's Java agent sends account requests to the launcher, which checks them, swaps in the real token and sends them to Mojang. So Poly+ must never read, refresh or obtain a real token:
+
+- **Listing accounts:** `LauncherAccountStore.load` takes ids and names from the launcher. Each gets the fake token and an expiry in 2999, so Poly+ never tries to refresh it. `save` does nothing.
+- **Switching:** `AccountSwitch.apply` asks the launcher first, which may prompt the user, and stops if it's refused. The fake token stays the same; the launcher answers for the new account from then on.
+- **Signing in:** `OneLauncherAccounts.beginLogin` brings up the launcher instead of Microsoft's flow, which would put a real token in the game.
+- **Removing accounts and adding offline ones:** refused. That's done in the launcher.
+
+Poly+'s own API token is a different thing: the launcher passes it in `POLYPLUS_TOKEN`, and any mod in the game can read it. Poly+'s wardrobe requests use Ktor's own TLS, and the launcher's agent handles those.
+
+### Sandbox: `OneClient.sandboxed`
+
+The game sees only its own instance and can't start programs. Poly+ would otherwise run PowerShell, `osascript` or `gio` to trash resource packs, and the file manager to show them:
+
+- **Reveal** goes through the launcher, then falls back to upstream's way.
+- **Trash** goes through the launcher with no fallback, since the programs can't run. It only counts as done once the file is gone.
+
+Anything new that starts a program, or opens a file outside the instance, needs the same treatment.
+
 ## Updating and releasing
 
 - **Updating:** `git fetch upstream`, merge `upstream/main` into `main` (don't rebase), push.
