@@ -1,7 +1,7 @@
-# PolyPlusSandboxed: publishes the jars "Build with Gradle" made on main, for
-# OneLauncherSandboxed's bundles to download. Each build gets its own release,
-# and the rolling `sandboxed-latest` release holds builds.json, which lists
-# them with their hashes.
+# PolyPlusSandboxed: releases the jars "Build with Gradle" made on main under Polyfrost's
+# version: whenever main holds a version with no release yet, its build is
+# published as v<version>. builds.json lists the jars with their hashes, and
+# OneLauncherSandboxed's bundles read it from the latest release.
 
 name: Sandboxed release
 
@@ -26,9 +26,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: sandboxed-${{ github.event.workflow_run.run_number }}
       SHA: ${{ github.event.workflow_run.head_sha }}
-      KEEP: 5
 
     steps:
       - uses: actions/download-artifact@v8
@@ -39,48 +37,56 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Publish the jars
-        run: |
-          gh release create "$TAG" jars/*.jar --target "$SHA" --latest \
-            --title "Sandboxed build ${TAG#sandboxed-}" \
-            --notes "Poly+ with OneClient's sandbox support, built from $SHA."
-
       - name: Write builds.json
+        id: builds
         run: |
           python3 - <<'EOF'
           import hashlib, json, os, pathlib, re
-          repo, tag = os.environ["GH_REPO"], os.environ["TAG"]
+          repo = os.environ["GH_REPO"]
           builds = []
           for jar in sorted(pathlib.Path("jars").glob("*.jar")):
-              m = re.fullmatch(r"polyplus-(.+)\+(.+)\.jar", jar.name)
+              m = re.fullmatch(r"polyplus-(?P<version>.+)\+(?P<mc>.+)\.jar", jar.name)
               if not m:
                   raise SystemExit(f"unexpected jar name: {jar.name}")
               data = jar.read_bytes()
-              mc = m.group(2)
+              mc, version = m["mc"], m["version"]
               builds.append({
                   "mc": mc,
                   "loader": "ornithe" if mc == "1.8.9" else "fabric",
-                  "version": m.group(1),
+                  "version": version,
                   "file": jar.name,
-                  "url": f"https://github.com/{repo}/releases/download/{tag}/{jar.name}",
+                  "url": f"https://github.com/{repo}/releases/download/v{version}/{jar.name}",
                   "sha1": hashlib.sha1(data).hexdigest(),
                   "sha512": hashlib.sha512(data).hexdigest(),
                   "size": len(data),
               })
+          versions = {b["version"] for b in builds}
+          if len(versions) != 1:
+              raise SystemExit(f"expected jars of one version, found {sorted(versions)}")
           json.dump({"commit": os.environ["SHA"], "builds": builds},
                     open("builds.json", "w"), indent=2)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={versions.pop()}\n")
           EOF
           cat builds.json
 
-      - name: Point sandboxed-latest at it
+      # All files go in at once: gh publishes only after every upload, so the
+      # latest release always has its builds.json
+      - name: Publish the release
+        env:
+          VERSION: ${{ steps.builds.outputs.version }}
         run: |
-          gh release view sandboxed-latest >/dev/null 2>&1 || \
-            gh release create sandboxed-latest --prerelease --title "Latest sandboxed build" \
-              --notes "builds.json lists the newest sandboxed build. OneLauncherSandboxed reads it."
-          gh release upload sandboxed-latest builds.json --clobber
-
-      - name: Drop old builds
-        run: |
-          gh release list --limit 200 --json tagName --jq '.[].tagName' \
-            | grep -E '^sandboxed-[0-9]+$' | sort -t- -k2 -rn | tail -n +$((KEEP + 1)) \
-            | xargs -r -n1 gh release delete --cleanup-tag --yes
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "PolyPlus $VERSION is released already."
+            exit 0
+          fi
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GH_REPO/contents/CHANGELOG.md?ref=$SHA" > CHANGELOG.md
+          {
+            echo "Sandboxed build of PolyPlus $VERSION, which OneLauncherSandboxed installs on its own. The changes below are Polyfrost's; see the [README](https://github.com/$GH_REPO#readme) for what this fork changes."
+            echo
+            awk -v heading="## [$VERSION]" '/^## /{p = index($0, heading) == 1; next} p' CHANGELOG.md
+          } > notes.md
+          gh release create "v$VERSION" jars/*.jar builds.json --target "$SHA" --latest \
+            --title "PolyPlus $VERSION" --notes-file notes.md
